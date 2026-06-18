@@ -1,0 +1,44 @@
+{
+  "name": "node-red-contrib-influx-universal",
+  "version": "1.0.0",
+  "description": "Universal InfluxDB connector for Node-RED supporting v1, v2, and v3",
+  "main": "dist/nodes/config/config.js",
+  "scripts": {
+    "build": "tsc && npm run copy-html",
+    "copy-html": "mkdir -p dist/nodes && cp src/nodes/**/*.html dist/nodes/ || true",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "node-red",
+    "influxdb",
+    "influx",
+    "influxdb-v3",
+    "influxdb-v2",
+    "influxdb-v1"
+  ],
+  "author": "Antigravity",
+  "license": "MIT",
+  "node-red": {
+    "nodes": {
+      "influx-config": "dist/nodes/config/config.js",
+      "influx-write": "dist/nodes/write/write.js",
+      "influx-query": "dist/nodes/query/query.js",
+      "influx-health": "dist/nodes/health/health.js",
+      "influx-discovery": "dist/nodes/discovery/discovery.js"
+    }
+  },
+  "dependencies": {
+    "@influxdata/influxdb-client": "^2.10.1",
+    "@influxdata/influxdb3-client": "^0.6.0",
+    "axios": "^1.7.2"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.2",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.4",
+    "typescript": "^5.4.5"
+  }
+}

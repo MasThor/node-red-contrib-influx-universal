@@ -1,0 +1,76 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-health', {
+        category: 'storage',
+        color: '#4f46e5',
+        defaults: {
+            name: { value: "" },
+            connection: { type: "influx-config", required: true },
+            mode: { value: "polling" },
+            interval: { value: 30 }
+        },
+        inputs: 1,
+        outputs: 1,
+        outputLabels: ["Health Status"],
+        icon: "heartbeat.png",
+        label: function() {
+            return this.name || "influx health";
+        },
+        oneditprepare: function() {
+            $("#node-input-mode").on("change", function() {
+                if (this.value === "polling") {
+                    $(".polling-fields").show();
+                } else {
+                    $(".polling-fields").hide();
+                }
+            });
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-health">
+    <style>
+        .influx-form-section {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            background-color: #f8fafc;
+        }
+        .influx-section-title {
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+    </style>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-connection">
+    </div>
+
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-heartbeat"></i> Health Settings</div>
+        
+        <div class="form-row">
+            <label for="node-input-mode">Mode</label>
+            <select id="node-input-mode" style="width: 70%;">
+                <option value="polling">Polling (Periodic interval)</option>
+                <option value="input">Input (Triggered by msg)</option>
+            </select>
+        </div>
+
+        <div class="form-row polling-fields">
+            <label for="node-input-interval">Interval (sec)</label>
+            <input type="number" id="node-input-interval" placeholder="30">
+        </div>
+    </div>
+</script>

@@ -1,0 +1,161 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-write', {
+        category: 'storage',
+        color: '#4f46e5',
+        defaults: {
+            name: { value: "" },
+            connection: { type: "influx-config", required: true },
+            bucket: { value: "" },
+            database: { value: "" },
+            validationMode: { value: "strict" },
+            maxPayloadSize: { value: 1048576 },
+            batchSize: { value: 1000 },
+            flushInterval: { value: 1000 },
+            maxRetries: { value: 5 },
+            retryDelay: { value: 1000 },
+            concurrency: { value: 2 },
+            queueMaxSize: { value: 10000 },
+            queueOverflowStrategy: { value: "reject" }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["Success Output", "Error Output"],
+        icon: "db.svg",
+        align: "right",
+        label: function() {
+            return this.name || "influx write";
+        },
+        oneditprepare: function() {
+            var node = this;
+
+            function updateForm() {
+                var configId = $("#node-input-connection").val();
+                if (configId && configId !== "_ADD_") {
+                    var configNode = RED.nodes.node(configId);
+                    if (configNode) {
+                        if (configNode.version === "1") {
+                            $(".v1-only").show();
+                            $(".v2-only").hide();
+                        } else {
+                            $(".v2-only").show();
+                            $(".v1-only").hide();
+                        }
+                    }
+                }
+            }
+
+            $("#node-input-connection").on("change", updateForm);
+            updateForm();
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-write">
+    <style>
+        .influx-form-section {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            background-color: #f8fafc;
+        }
+        .influx-section-title {
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+    </style>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-connection">
+    </div>
+
+    <!-- Target Override defaults -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-database"></i> Target Defaults</div>
+        <div class="v2-only">
+            <div class="form-row">
+                <label for="node-input-bucket">Bucket</label>
+                <input type="text" id="node-input-bucket" placeholder="Target Bucket Override">
+            </div>
+        </div>
+        <div class="v1-only">
+            <div class="form-row">
+                <label for="node-input-database">Database</label>
+                <input type="text" id="node-input-database" placeholder="Target Database Override">
+            </div>
+        </div>
+    </div>
+
+    <!-- Validation Settings -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-check-square-o"></i> Payload Validation</div>
+        
+        <div class="form-row">
+            <label for="node-input-validationMode">Validation Mode</label>
+            <select id="node-input-validationMode" style="width: 70%;">
+                <option value="strict">Strict (Reject invalid values)</option>
+                <option value="normalize">Normalize (Attempt auto-cast)</option>
+                <option value="permissive">Permissive (Skip invalid entries)</option>
+            </select>
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-maxPayloadSize">Max Size (bytes)</label>
+            <input type="number" id="node-input-maxPayloadSize" placeholder="1048576">
+        </div>
+    </div>
+
+    <!-- Performance & Queue Settings -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-sliders"></i> Performance & Queue Options</div>
+
+        <div class="form-row">
+            <label for="node-input-batchSize">Batch Size</label>
+            <input type="number" id="node-input-batchSize" placeholder="1000">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-flushInterval">Flush Interval (ms)</label>
+            <input type="number" id="node-input-flushInterval" placeholder="1000">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-maxRetries">Max Retries</label>
+            <input type="number" id="node-input-maxRetries" placeholder="5">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-retryDelay">Retry Delay (ms)</label>
+            <input type="number" id="node-input-retryDelay" placeholder="1000">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-concurrency">Concurrency Limit</label>
+            <input type="number" id="node-input-concurrency" placeholder="2">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-queueMaxSize">Queue Max Size</label>
+            <input type="number" id="node-input-queueMaxSize" placeholder="10000">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-queueOverflowStrategy">Queue Overflow</label>
+            <select id="node-input-queueOverflowStrategy" style="width: 70%;">
+                <option value="reject">Reject incoming points</option>
+                <option value="drop-oldest">Drop oldest points</option>
+            </select>
+        </div>
+    </div>
+</script>

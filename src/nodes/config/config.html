@@ -1,0 +1,271 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-config', {
+        category: 'config',
+        defaults: {
+            name: { value: "" },
+            version: { value: "2", required: true },
+            url: { value: "http://localhost:8086", required: true },
+            authType: { value: "token" },
+            org: { value: "" },
+            bucket: { value: "" },
+            database: { value: "" },
+            tlsEnabled: { value: false },
+            rejectUnauthorized: { value: true },
+            ca: { value: "" },
+            cert: { value: "" },
+            key: { value: "" },
+            timeout: { value: "5000" },
+            keepAlive: { value: true }
+        },
+        credentials: {
+            token: { type: "password" },
+            username: { type: "text" },
+            password: { type: "password" }
+        },
+        label: function() {
+            return this.name || (this.url ? this.url + " (v" + this.version + ")" : "InfluxDB Config");
+        },
+        oneditprepare: function() {
+            var node = this;
+
+            function updateUI() {
+                var version = $("#node-config-input-version").val();
+                var authType = $("#node-config-input-authType").val();
+                
+                // Show/hide based on InfluxDB version
+                if (version === "1") {
+                    $(".v2-only").hide();
+                    $(".v1-only").show();
+                    $("#node-config-input-authType").val("basic");
+                } else {
+                    $(".v1-only").hide();
+                    $(".v2-only").show();
+                    $("#node-config-input-authType").val("token");
+                }
+
+                // Show/hide credentials based on Auth Type
+                var currentAuthType = $("#node-config-input-authType").val();
+                $(".auth-field").hide();
+                if (currentAuthType === "token") {
+                    $(".auth-token-field").show();
+                } else if (currentAuthType === "basic") {
+                    $(".auth-basic-field").show();
+                }
+            }
+
+            $("#node-config-input-version").on("change", updateUI);
+            $("#node-config-input-authType").on("change", updateUI);
+            
+            $("#node-config-input-tlsEnabled").on("change", function() {
+                if (this.checked) {
+                    $(".tls-details").show();
+                } else {
+                    $(".tls-details").hide();
+                }
+            });
+
+            updateUI();
+
+            // Test Connection Action
+            $("#node-config-test-connection").on("click", function() {
+                var testBtn = $(this);
+                testBtn.prop('disabled', true);
+                $("#node-config-test-status").html('<span style="color: #666;"><i class="fa fa-spinner fa-spin"></i> Testing...</span>');
+
+                var payload = {
+                    version: $("#node-config-input-version").val(),
+                    url: $("#node-config-input-url").val(),
+                    authType: $("#node-config-input-authType").val(),
+                    token: $("#node-config-input-token").val(),
+                    username: $("#node-config-input-username").val(),
+                    password: $("#node-config-input-password").val(),
+                    org: $("#node-config-input-org").val(),
+                    bucket: $("#node-config-input-bucket").val(),
+                    database: $("#node-config-input-database").val(),
+                    tlsEnabled: $("#node-config-input-tlsEnabled").is(":checked"),
+                    rejectUnauthorized: $("#node-config-input-rejectUnauthorized").is(":checked"),
+                    ca: $("#node-config-input-ca").val(),
+                    cert: $("#node-config-input-cert").val(),
+                    key: $("#node-config-input-key").val(),
+                    timeout: $("#node-config-input-timeout").val()
+                };
+
+                $.ajax({
+                    url: "node-red-contrib-influx-universal/test-connection",
+                    type: "POST",
+                    contentType: "application/json",
+                    data: JSON.stringify(payload),
+                    success: function(response) {
+                        testBtn.prop('disabled', false);
+                        if (response.success) {
+                            $("#node-config-test-status").html('<span style="color: #2b803e; font-weight: bold;"><i class="fa fa-check-circle"></i> Connected (' + response.latency + 'ms)</span>');
+                        } else {
+                            $("#node-config-test-status").html('<span style="color: #a82020; font-weight: bold;"><i class="fa fa-exclamation-triangle"></i> Failed: ' + response.message + '</span>');
+                        }
+                    },
+                    error: function() {
+                        testBtn.prop('disabled', false);
+                        $("#node-config-test-status").html('<span style="color: #a82020; font-weight: bold;"><i class="fa fa-exclamation-triangle"></i> Request failed</span>');
+                    }
+                });
+            });
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-config">
+    <!-- Custom CSS Styling for InfluxDB Config Form -->
+    <style>
+        .influx-form-section {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            background-color: #f8fafc;
+        }
+        .influx-section-title {
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .influx-test-btn {
+            background-color: #4f46e5 !important;
+            color: white !important;
+            border: none !important;
+            border-radius: 6px !important;
+            padding: 6px 14px !important;
+            font-weight: bold !important;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .influx-test-btn:hover {
+            background-color: #4338ca !important;
+        }
+        .influx-test-btn:disabled {
+            background-color: #93c5fd !important;
+            cursor: not-allowed;
+        }
+    </style>
+
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="Name">
+    </div>
+
+    <!-- Connection Section -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-plug"></i> Connection Settings</div>
+        
+        <div class="form-row">
+            <label for="node-config-input-version"><i class="fa fa-info-circle"></i> Version</label>
+            <select id="node-config-input-version" style="width: 70%;">
+                <option value="1">v1.x (InfluxQL)</option>
+                <option value="2">v2.x (Flux)</option>
+                <option value="3">v3.x (Arrow Flight SQL / HTTP)</option>
+            </select>
+        </div>
+
+        <div class="form-row">
+            <label for="node-config-input-url"><i class="fa fa-globe"></i> Host URL</label>
+            <input type="text" id="node-config-input-url" placeholder="http://localhost:8086">
+        </div>
+    </div>
+
+    <!-- Authentication Section -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-lock"></i> Authentication & Target</div>
+
+        <div class="form-row" style="display: none;">
+            <label for="node-config-input-authType">Auth Type</label>
+            <select id="node-config-input-authType">
+                <option value="none">None</option>
+                <option value="token">Token</option>
+                <option value="basic">Basic Auth</option>
+            </select>
+        </div>
+
+        <!-- Token auth fields (v2, v3) -->
+        <div class="v2-only">
+            <div class="form-row auth-field auth-token-field">
+                <label for="node-config-input-token"><i class="fa fa-key"></i> Token</label>
+                <input type="password" id="node-config-input-token" placeholder="API Access Token">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-org"><i class="fa fa-users"></i> Organization</label>
+                <input type="text" id="node-config-input-org" placeholder="my-org">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-bucket"><i class="fa fa-database"></i> Bucket</label>
+                <input type="text" id="node-config-input-bucket" placeholder="default-bucket">
+            </div>
+        </div>
+
+        <!-- Basic auth fields (v1) -->
+        <div class="v1-only">
+            <div class="form-row auth-field auth-basic-field">
+                <label for="node-config-input-username"><i class="fa fa-user"></i> Username</label>
+                <input type="text" id="node-config-input-username" placeholder="Username">
+            </div>
+            <div class="form-row auth-field auth-basic-field">
+                <label for="node-config-input-password"><i class="fa fa-key"></i> Password</label>
+                <input type="password" id="node-config-input-password" placeholder="Password">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-database"><i class="fa fa-database"></i> Database</label>
+                <input type="text" id="node-config-input-database" placeholder="default-db">
+            </div>
+        </div>
+    </div>
+
+    <!-- Security (TLS) Section -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-shield"></i> Security & TLS</div>
+        
+        <div class="form-row">
+            <label for="node-config-input-tlsEnabled" style="width: auto; margin-right: 15px;">Enable TLS/SSL</label>
+            <input type="checkbox" id="node-config-input-tlsEnabled" style="display: inline-block; width: auto; vertical-align: top;">
+        </div>
+
+        <div class="tls-details" style="display: none; padding-left: 10px;">
+            <div class="form-row">
+                <label for="node-config-input-rejectUnauthorized" style="width: auto; margin-right: 15px;">Reject Self-Signed</label>
+                <input type="checkbox" id="node-config-input-rejectUnauthorized" style="display: inline-block; width: auto; vertical-align: top;">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-ca">CA File Path</label>
+                <input type="text" id="node-config-input-ca" placeholder="/path/to/ca.crt">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-cert">Client Cert</label>
+                <input type="text" id="node-config-input-cert" placeholder="/path/to/client.crt">
+            </div>
+            <div class="form-row">
+                <label for="node-config-input-key">Client Key</label>
+                <input type="text" id="node-config-input-key" placeholder="/path/to/client.key">
+            </div>
+        </div>
+    </div>
+
+    <!-- Operations Settings -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-sliders"></i> Connection Options</div>
+        <div class="form-row">
+            <label for="node-config-input-timeout">Timeout (ms)</label>
+            <input type="number" id="node-config-input-timeout" placeholder="5000">
+        </div>
+        <div class="form-row">
+            <label for="node-config-input-keepAlive" style="width: auto; margin-right: 15px;">HTTP Keep-Alive</label>
+            <input type="checkbox" id="node-config-input-keepAlive" style="display: inline-block; width: auto; vertical-align: top;">
+        </div>
+    </div>
+
+    <!-- Actions -->
+    <div style="display: flex; align-items: center; gap: 15px; margin-top: 10px;">
+        <button type="button" id="node-config-test-connection" class="influx-test-btn"><i class="fa fa-bolt"></i> Test Connection</button>
+        <div id="node-config-test-status"></div>
+    </div>
+</script>

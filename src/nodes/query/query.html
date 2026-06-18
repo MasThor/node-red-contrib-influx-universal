@@ -1,0 +1,151 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-query', {
+        category: 'storage',
+        color: '#4f46e5',
+        defaults: {
+            name: { value: "" },
+            connection: { type: "influx-config", required: true },
+            language: { value: "flux" },
+            query: { value: "" },
+            database: { value: "" },
+            cacheEnabled: { value: false },
+            cacheTtl: { value: 30 }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["Success Output", "Error Output"],
+        icon: "db.svg",
+        label: function() {
+            return this.name || "influx query";
+        },
+        oneditprepare: function() {
+            var node = this;
+
+            function updateUI() {
+                var configId = $("#node-input-connection").val();
+                if (configId && configId !== "_ADD_") {
+                    var configNode = RED.nodes.node(configId);
+                    if (configNode) {
+                        if (configNode.version === "1") {
+                            $(".v1-only").show();
+                            $(".v2-only").hide();
+                            $(".v3-only").hide();
+                            if ($("#node-input-language").val() === "flux" || $("#node-input-language").val() === "sql") {
+                                $("#node-input-language").val("influxql");
+                            }
+                        } else if (configNode.version === "3") {
+                            $(".v1-only").hide();
+                            $(".v2-only").hide();
+                            $(".v3-only").show();
+                            $("#node-input-language").val("sql");
+                        } else {
+                            $(".v1-only").hide();
+                            $(".v2-only").show();
+                            $(".v3-only").hide();
+                            if ($("#node-input-language").val() === "influxql" || $("#node-input-language").val() === "sql") {
+                                $("#node-input-language").val("flux");
+                            }
+                        }
+                    }
+                }
+            }
+
+            $("#node-input-connection").on("change", updateUI);
+            
+            $("#node-input-cacheEnabled").on("change", function() {
+                if (this.checked) {
+                    $(".cache-details").show();
+                } else {
+                    $(".cache-details").hide();
+                }
+            });
+
+            updateUI();
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-query">
+    <style>
+        .influx-form-section {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            background-color: #f8fafc;
+        }
+        .influx-section-title {
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .influx-code-input {
+            width: 100%;
+            height: 150px;
+            font-family: monospace;
+            font-size: 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 8px;
+            box-sizing: border-box;
+            background-color: #0f172a;
+            color: #f8fafc;
+            resize: vertical;
+        }
+    </style>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-connection">
+    </div>
+
+    <!-- Query section -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-code"></i> Query Settings</div>
+        
+        <div class="form-row">
+            <label for="node-input-language"><i class="fa fa-info-circle"></i> Language</label>
+            <select id="node-input-language" style="width: 70%;">
+                <option value="flux" class="v2-only">Flux (v2)</option>
+                <option value="influxql" class="v1-only">InfluxQL (v1)</option>
+                <option value="sql" class="v3-only">SQL (v3 / Arrow Flight)</option>
+            </select>
+        </div>
+
+        <div class="form-row v1-only">
+            <label for="node-input-database"><i class="fa fa-database"></i> Database</label>
+            <input type="text" id="node-input-database" placeholder="Database for InfluxQL">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-query" style="width: 100%; margin-bottom: 6px;"><i class="fa fa-pencil"></i> Query Statement</label>
+            <textarea id="node-input-query" class="influx-code-input" placeholder="SELECT * FROM temperature LIMIT 10"></textarea>
+        </div>
+    </div>
+
+    <!-- Caching Options -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-cube"></i> Result Caching</div>
+        
+        <div class="form-row">
+            <label for="node-input-cacheEnabled" style="width: auto; margin-right: 15px;">Enable Query Cache</label>
+            <input type="checkbox" id="node-input-cacheEnabled" style="display: inline-block; width: auto; vertical-align: top;">
+        </div>
+
+        <div class="cache-details" style="display: none; padding-left: 10px;">
+            <div class="form-row">
+                <label for="node-input-cacheTtl">Cache TTL (sec)</label>
+                <input type="number" id="node-input-cacheTtl" placeholder="30">
+            </div>
+        </div>
+    </div>
+</script>

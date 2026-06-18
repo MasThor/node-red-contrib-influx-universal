@@ -1,0 +1,116 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-discovery', {
+        category: 'storage',
+        color: '#4f46e5',
+        defaults: {
+            name: { value: "" },
+            connection: { type: "influx-config", required: true },
+            discoverType: { value: "buckets" },
+            bucket: { value: "" },
+            measurement: { value: "" },
+            cacheTtl: { value: 300 }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["Success Output", "Error Output"],
+        icon: "db.svg",
+        label: function() {
+            return this.name || "influx discovery";
+        },
+        oneditprepare: function() {
+            var node = this;
+
+            function updateUI() {
+                var configId = $("#node-input-connection").val();
+                if (configId && configId !== "_ADD_") {
+                    var configNode = RED.nodes.node(configId);
+                    if (configNode) {
+                        if (configNode.version === "1") {
+                            $(".v1-only").show();
+                            $(".v2-only").hide();
+                        } else {
+                            $(".v2-only").show();
+                            $(".v1-only").hide();
+                        }
+                    }
+                }
+
+                var type = $("#node-input-discoverType").val();
+                $(".bucket-row").hide();
+                $(".meas-row").hide();
+
+                if (type === "measurements" || type === "tagKeys" || type === "fieldKeys") {
+                    $(".bucket-row").show();
+                }
+                if (type === "tagKeys" || type === "fieldKeys") {
+                    $(".meas-row").show();
+                }
+            }
+
+            $("#node-input-connection").on("change", updateUI);
+            $("#node-input-discoverType").on("change", updateUI);
+            updateUI();
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-discovery">
+    <style>
+        .influx-form-section {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+            background-color: #f8fafc;
+        }
+        .influx-section-title {
+            font-weight: bold;
+            font-size: 14px;
+            margin-bottom: 12px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+    </style>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-connection">
+    </div>
+
+    <!-- Discovery Settings -->
+    <div class="influx-form-section">
+        <div class="influx-section-title"><i class="fa fa-search"></i> Discovery Settings</div>
+        
+        <div class="form-row">
+            <label for="node-input-discoverType">Type</label>
+            <select id="node-input-discoverType" style="width: 70%;">
+                <option value="buckets">Buckets / Databases</option>
+                <option value="measurements">Measurements</option>
+                <option value="tagKeys">Tag Keys</option>
+                <option value="fieldKeys">Field Keys</option>
+            </select>
+        </div>
+
+        <div class="form-row bucket-row">
+            <label for="node-input-bucket"><span class="v2-only">Bucket</span><span class="v1-only">Database</span></label>
+            <input type="text" id="node-input-bucket" placeholder="Target default bucket/database">
+        </div>
+
+        <div class="form-row meas-row">
+            <label for="node-input-measurement">Measurement</label>
+            <input type="text" id="node-input-measurement" placeholder="Target default measurement">
+        </div>
+
+        <div class="form-row">
+            <label for="node-input-cacheTtl">Cache TTL (sec)</label>
+            <input type="number" id="node-input-cacheTtl" placeholder="300">
+        </div>
+    </div>
+</script>

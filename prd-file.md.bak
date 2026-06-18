@@ -1,0 +1,1067 @@
+# Node-RED Influx Universal Connector
+
+Extension Specification
+Version: 1.2
+Status: Draft — Review Required
+Last Updated: 2026-06-18
+
+---
+
+# PART 1 — OVERVIEW & PROBLEM STATEMENT
+
+## 1.1 Latar Belakang
+
+Node-RED digunakan luas di IoT, industri, dan monitoring sistem. InfluxDB adalah time-series database yang paling umum digunakan bersama Node-RED. Namun, node resmi (`node-red-contrib-influxdb`) memiliki sejumlah masalah:
+
+- Tidak mendukung InfluxDB v1 dan v2 dalam satu node
+- Tidak ada batch write yang fleksibel
+- Error handling minimal — tidak ada retry, tidak ada structured error
+- Tidak ada health check bawaan
+- Konfigurasi tersebar, sulit di-maintain di production
+
+**Node-RED Influx Universal Connector** hadir untuk menyelesaikan gap ini.
+
+---
+
+## 1.2 Problem Statement
+
+> Developer dan engineer yang menggunakan Node-RED + InfluxDB saat ini terpaksa mengelola koneksi secara manual, tidak memiliki mekanisme retry/backoff, dan tidak mendapatkan feedback terstruktur ketika terjadi error — menyebabkan data loss yang tidak terdeteksi.
+
+---
+
+## 1.3 Target User
+
+| Persona | Deskripsi | Kebutuhan Utama |
+|---|---|---|
+| **OT Engineer** | Pakai Node-RED di pabrik/plant | Koneksi stabil, auto-reconnect, minimal konfigurasi |
+| **IoT Developer** | Kirim sensor data ke Influx | Batch write, timestamp handling, error visibility |
+| **DevOps/SRE** | Monitor sistem + alerting | Health endpoint, observability, structured logs |
+| **Data Engineer** | Query + transform time-series | Flux/InfluxQL support, output fleksibel |
+
+---
+
+## 1.4 Goals & Non-Goals
+
+### Goals
+
+- Support InfluxDB v1 dan v2 dalam satu package
+- Batch write dengan auto-flush dan retry
+- Health check node bawaan
+- Structured error output
+- Zero data loss pada disconnect (queue + restore)
+- Observable (metrics, logs, tracing)
+
+### Non-Goals
+
+- Bukan pengganti Grafana/Chronograf untuk visualisasi
+- Bukan ORM atau query builder tingkat tinggi
+- Tidak mendukung database selain InfluxDB
+- Tidak menyediakan InfluxDB server — hanya connector
+- Tidak ada UI/dashboard management
+
+---
+
+## 1.5 Success Criteria
+
+| Metric | Target | Cara Ukur |
+|---|---|---|
+| Write latency (p99) | < 10ms (lokal) | Benchmark PART 12 |
+| Throughput | > 5.000 points/sec per node | Benchmark PART 12 |
+| Data loss on disconnect | 0% (queue enabled) | Integration test |
+| Memory leak setelah 24 jam | < 50MB growth | Long-run test |
+| Unit test coverage | ≥ 80% lines | Jest coverage report |
+| Startup time | < 3 detik | Operability test |
+| npm install size | < 5MB | `npm pack` check |
+
+---
+
+# PART 2 — USER STORIES
+
+## 2.1 Core Stories
+
+```
+US-001: Sebagai IoT Developer, saya ingin bisa kirim data sensor ke InfluxDB
+        dengan satu node, tanpa konfigurasi ulang per-flow.
+
+US-002: Sebagai OT Engineer, saya ingin koneksi auto-reconnect saat Influx
+        server restart, tanpa harus deploy ulang flow.
+
+US-003: Sebagai DevOps, saya ingin lihat status health koneksi Influx
+        secara real-time dari Node-RED dashboard.
+
+US-004: Sebagai Data Engineer, saya ingin query data dengan Flux atau InfluxQL
+        dan hasilnya langsung bisa diproses di flow berikutnya.
+
+US-005: Sebagai Developer, saya ingin error dari Influx diteruskan ke output
+        port kedua dengan format terstruktur — bukan crash/log tak terbaca.
+```
+
+## 2.2 Edge Case Stories
+
+```
+US-006: Saat koneksi terputus, data yang belum terkirim harus masuk queue
+        dan dikirim ulang saat koneksi pulih (zero data loss).
+
+US-007: Saat payload melebihi batas, node harus reject dengan error
+        terstruktur — bukan silent drop atau crash.
+
+US-008: Credential tidak boleh muncul di log atau debug panel Node-RED.
+```
+
+---
+
+# PART 3 — ARCHITECTURE OVERVIEW
+
+## 3.1 Component Diagram
+
+```
+┌─────────────────────────────────────────────────────┐
+│                    Node-RED Runtime                  │
+│                                                      │
+│  ┌────────────┐  ┌────────────┐  ┌───────────────┐  │
+│  │ Write Node │  │ Query Node │  │  Health Node  │  │
+│  └─────┬──────┘  └─────┬──────┘  └──────┬────────┘  │
+│        │               │                │           │
+│        └───────────────┴────────────────┘           │
+│                        │                            │
+│              ┌─────────▼──────────┐                 │
+│              │  influx-config     │                 │
+│              │  (Config Node)     │                 │
+│              │  - ConnectionPool  │                 │
+│              │  - RetryManager    │                 │
+│              │  - QueueManager    │                 │
+│              │  - CacheManager    │                 │
+│              └─────────┬──────────┘                 │
+└────────────────────────┼────────────────────────────┘
+                         │
+              ┌──────────▼──────────┐
+              │   InfluxDB v1 / v2  │
+              │   (external server) │
+              └─────────────────────┘
+```
+
+## 3.2 Data Flow — Write
+
+```
+msg masuk → Validate payload → Enqueue
+                                  │
+                          batch full / flush interval
+                                  │
+                          Send to Influx
+                          ├─ success → msg.result → output port 1
+                          └─ error   → msg.error  → output port 2
+```
+
+## 3.3 Data Flow — Query
+
+```
+msg.query masuk → Validate query → Execute
+                                      │
+                              ┌───────┴────────┐
+                           success           error
+                              │                │
+                         msg.payload       msg.error
+                         output port 1   output port 2
+```
+
+## 3.4 Tech Stack
+
+| Layer | Pilihan |
+|---|---|
+| Language | TypeScript (strict mode) |
+| Runtime | Node.js ≥ 18 |
+| InfluxDB Client | `@influxdata/influxdb-client` |
+| Testing | Jest + Testcontainers |
+| Lint | ESLint + Prettier |
+| Build | tsup / esbuild |
+| CI | GitHub Actions |
+
+---
+
+# PART 4 — REQUEST FOR COMMENTS (RFC)
+
+## RFC-001
+
+Configuration Model
+
+Decision:
+
+Config dipisah:
+
+```
+Connection Config
+↓
+Operation Config
+↓
+Runtime Config
+```
+
+Reason: Mengurangi duplikasi. Connection bisa dishare antar banyak node. Operation bisa di-override per-node.
+
+---
+
+Connection
+
+- host
+- auth
+- tls
+- version
+
+---
+
+Operation
+
+- batch
+- retry
+- timeout
+
+---
+
+Runtime
+
+- worker
+- cache
+- queue
+
+---
+
+## RFC-002
+
+Backward Compatibility
+
+Rule:
+
+- Minor: backward compatible. Penambahan field optional diperbolehkan.
+- Major: migration required. Sediakan migration guide + `migrate` CLI helper.
+- Patch: no breaking. Bugfix only.
+
+Breaking change wajib:
+1. Announce 1 minor version sebelumnya dengan deprecation warning
+2. Masuk CHANGELOG sebagai `BREAKING:`
+
+---
+
+## RFC-003
+
+Feature Flags
+
+| State | Behavior |
+|---|---|
+| `experimental: false` | Tidak terekspos di UI |
+| `supported: true` | Aktif dan documented |
+| `deprecated: warn` | Node-RED warn di deploy, masuk log |
+| `removed: block` | Flow gagal deploy dengan pesan jelas |
+
+---
+
+## RFC-004
+
+Schema Versioning
+
+Format: `MAJOR.MINOR`
+
+| Version | Keterangan |
+|---|---|
+| `1.0` | Initial stable config schema |
+| `1.1` | Tambah field optional `compression` |
+| `2.0` | Breaking — struktur auth berubah |
+
+Import wajib: `schemaVersion` di setiap config node.
+Jika `schemaVersion` tidak ada → default `1.0` dengan warning.
+
+---
+
+# PART 5 — PUBLIC API CONTRACT
+
+## Config Node
+
+**Type:** `influx-config`
+
+**Outputs:** connection context (shared ke semua node yang menggunakan config ini)
+
+### Methods
+
+```typescript
+connect(): Promise<void>
+// Buka koneksi. Throw jika gagal setelah retry habis.
+
+disconnect(): Promise<void>
+// Graceful shutdown. Flush queue dulu, lalu tutup koneksi.
+
+health(): Promise<HealthStatus>
+// Cek status koneksi. Tidak throw — selalu return object.
+
+refresh(): Promise<void>
+// Force reconnect. Berguna setelah credential diupdate.
+```
+
+---
+
+## Write Node
+
+### Input
+
+**`msg.payload`** *(required)* — Satu point atau array of points:
+
+```typescript
+interface InfluxPoint {
+  measurement: string          // required — nama measurement
+  fields: {                    // required — minimal 1 field
+    [key: string]: number | string | boolean
+  }
+  tags?: {                     // optional
+    [key: string]: string
+  }
+  timestamp?: number | string  // optional — epoch nanoseconds atau ISO8601
+                               // default: server time
+}
+
+// msg.payload bisa berupa:
+msg.payload: InfluxPoint | InfluxPoint[]
+```
+
+**`msg.tags`** *(optional)* — Tag tambahan, di-merge dengan tags di payload:
+
+```typescript
+msg.tags: Record<string, string>
+```
+
+**`msg.fields`** *(optional)* — Field tambahan, di-merge dengan fields di payload:
+
+```typescript
+msg.fields: Record<string, number | string | boolean>
+```
+
+**`msg.timestamp`** *(optional)* — Override timestamp:
+
+```typescript
+msg.timestamp: number  // epoch nanoseconds
+               | string  // ISO8601: "2026-06-18T00:00:00Z"
+```
+
+**`msg.options`** *(optional)* — Override config per-message:
+
+```typescript
+msg.options: {
+  precision?: 'ns' | 'us' | 'ms' | 's'  // default: 'ns'
+  bucket?: string                         // override bucket (v2 only)
+  database?: string                       // override database (v1 only)
+}
+```
+
+### Output Port 1 — Success
+
+```typescript
+msg.result: {
+  success: true,
+  written: number,    // jumlah points yang berhasil ditulis
+  duration: number,   // ms sejak message masuk hingga Influx konfirmasi
+  batched: boolean    // true jika dikirim sebagai bagian dari batch
+}
+```
+
+### Output Port 2 — Error
+
+```typescript
+msg.error: {
+  code: string,          // "INF001" — lihat PART 10
+  message: string,
+  retryable: boolean,
+  retriesLeft: number,   // 0 jika retry habis
+  details: {
+    originalPayload: unknown,
+    influxResponse?: string
+  }
+}
+```
+
+### Contoh Lengkap
+
+```javascript
+// Input
+msg.payload = {
+  measurement: "temperature",
+  fields: { value: 23.5, unit: "celsius" },
+  tags: { sensor_id: "SEN-001", location: "line-A" },
+  timestamp: Date.now() * 1e6  // convert ms ke ns
+}
+
+// Output sukses (port 1)
+msg.result = {
+  success: true,
+  written: 1,
+  duration: 12,
+  batched: false
+}
+
+// Output error (port 2)
+msg.error = {
+  code: "INF003",
+  message: "Connection refused",
+  retryable: true,
+  retriesLeft: 2,
+  details: { influxResponse: "ECONNREFUSED 8086" }
+}
+```
+
+---
+
+## Query Node
+
+### Input
+
+**`msg.query`** *(required)*:
+
+```typescript
+msg.query: {
+  language: 'flux' | 'influxql'  // required
+  statement: string               // required — query string
+  params?: Record<string, unknown> // optional — parameter binding (anti-injection)
+  database?: string               // required untuk influxql
+  options?: {
+    timeout?: number              // ms, default: 30000
+    useCache?: boolean            // default: false
+  }
+}
+```
+
+### Contoh Query
+
+```javascript
+// Flux
+msg.query = {
+  language: "flux",
+  statement: `from(bucket: "sensors")
+    |> range(start: -1h)
+    |> filter(fn: (r) => r["_measurement"] == "temperature")`
+}
+
+// InfluxQL
+msg.query = {
+  language: "influxql",
+  database: "iot_db",
+  statement: "SELECT mean(value) FROM temperature WHERE time > now() - 1h GROUP BY time(5m)"
+}
+```
+
+### Output Port 1 — Success
+
+```typescript
+msg.payload: Array<{
+  [field: string]: number | string | boolean | null,
+  _time?: string,
+  _measurement?: string
+}>
+
+msg.queryMeta: {
+  rowCount: number,
+  duration: number,     // ms
+  fromCache: boolean
+}
+```
+
+### Output Port 2 — Error
+
+```typescript
+msg.error: {
+  code: string,
+  message: string,
+  retryable: boolean,
+  details: {
+    query: string,
+    influxResponse?: string
+  }
+}
+```
+
+---
+
+## Health Node
+
+### Output (Poll interval: configurable, default 30s)
+
+```typescript
+msg.payload: {
+  healthy: boolean,
+  status: 'healthy' | 'degraded' | 'critical' | 'offline',
+  latency: number,           // ms — round-trip ke Influx
+  version: string,           // versi Influx server
+  uptime: number,            // detik — uptime node ini
+  lastWrite: string | null,  // ISO8601 timestamp write terakhir sukses
+  lastError: string | null,  // pesan error terakhir jika ada
+  queue: {
+    pending: number,         // jumlah points di queue belum terkirim
+    failed: number           // jumlah points gagal semua retry
+  },
+  connection: {
+    pool: number,            // jumlah koneksi aktif di pool
+    maxPool: number
+  }
+}
+```
+
+---
+
+# PART 6 — CONFIGURATION SPEC
+
+## connection
+
+| Field | Type | Default | Required | Keterangan |
+|---|---|---|---|---|
+| `version` | `1` \| `2` | — | ✅ | Versi InfluxDB |
+| `url` | `string` | — | ✅ | `http://host:8086` |
+| `token` | `string` | — | ✅ (v2) | API token v2 |
+| `username` | `string` | — | ✅ (v1) | Username v1 |
+| `password` | `string` | — | ✅ (v1) | Password v1 |
+| `org` | `string` | — | ✅ (v2) | Organisation v2 |
+| `bucket` | `string` | — | ✅ (v2) | Default bucket |
+| `database` | `string` | — | ✅ (v1) | Database v1 |
+| `timeout` | `number` (ms) | `5000` | ❌ | Request timeout |
+| `keepAlive` | `boolean` | `true` | ❌ | HTTP keep-alive |
+
+## performance
+
+| Field | Type | Default | Required | Keterangan |
+|---|---|---|---|---|
+| `batch.size` | `number` | `1000` | ❌ | Max points per batch |
+| `batch.flushInterval` | `number` (ms) | `1000` | ❌ | Max tunggu sebelum force flush |
+| `batch.maxRetries` | `number` | `3` | ❌ | Retry per batch |
+| `batch.retryDelay` | `number` (ms) | `500` | ❌ | Delay antar retry (exponential) |
+| `worker.concurrency` | `number` | `2` | ❌ | Parallel write workers |
+| `compression` | `boolean` | `false` | ❌ | Gzip request body |
+
+## validation
+
+| Field | Type | Default | Required | Keterangan |
+|---|---|---|---|---|
+| `mode` | `'strict'` \| `'lenient'` | `'strict'` | ❌ | Strict: reject invalid. Lenient: skip field invalid |
+| `maxPayload` | `number` (bytes) | `1048576` (1MB) | ❌ | Max ukuran msg.payload |
+| `maxBatch` | `number` | `5000` | ❌ | Max points per satu msg |
+
+## security
+
+| Field | Type | Default | Required | Keterangan |
+|---|---|---|---|---|
+| `tls.enabled` | `boolean` | `false` | ❌ | Enable TLS/HTTPS |
+| `tls.rejectUnauthorized` | `boolean` | `true` | ❌ | Reject self-signed cert |
+| `tls.ca` | `string` | — | ❌ | Path ke CA cert custom |
+| `tls.cert` | `string` | — | ❌ | Path ke client cert |
+| `tls.key` | `string` | — | ❌ | Path ke client key |
+| `maskSecret` | `boolean` | `true` | ❌ | Mask credential di log + debug |
+
+## cache
+
+| Field | Type | Default | Required | Keterangan |
+|---|---|---|---|---|
+| `cache.discovery.ttl` | `number` (sec) | `300` | ❌ | TTL cache discovery |
+| `cache.metadata.ttl` | `number` (sec) | `60` | ❌ | TTL cache metadata |
+| `cache.query.enabled` | `boolean` | `false` | ❌ | Enable query cache |
+| `cache.query.ttl` | `number` (sec) | `30` | ❌ | TTL query cache |
+| `cache.eviction` | `'lru'` | `'lru'` | ❌ | Eviction strategy |
+| `cache.maxSize` | `number` | `100` | ❌ | Max entry di cache |
+
+---
+
+# PART 7 — SECURITY MODEL
+
+## Threat Categories & Controls
+
+| Threat | Control | Level |
+|---|---|---|
+| Credential leak di log | `maskSecret: true` default, credential tidak pernah di-serialize ke JSON publik | standard |
+| Token exposure di debug panel | Credential field di Node-RED editor di-mask dengan `●●●●` | standard |
+| Query injection | Parameter binding wajib untuk dynamic value, bukan string concat | standard |
+| DoS via payload besar | `maxPayload` limit, reject dengan error terstruktur | standard |
+| Memory exhaustion via queue | Queue max size configurable, oldest entry di-drop jika full | standard |
+| Replay attack | TLS + token rotation policy (documented di SECURITY.md) | strict |
+| Man-in-the-middle | `tls.rejectUnauthorized: true` default | strict |
+| Unauthorized discovery | Read-only mode untuk health/discovery endpoint | strict |
+
+## Security Levels
+
+| Level | Rules |
+|---|---|
+| **standard** | Default. TLS optional, credential masked, input validated |
+| **strict** | TLS required, read-only discovery, full validation, audit logs enabled |
+| **enterprise** | Semua strict + mutual TLS (mTLS), credential dari secret manager, audit log ke external |
+
+---
+
+# PART 8 — RATE LIMITING
+
+## Scope
+
+Rate limit berlaku **per Config Node** (per koneksi), bukan per-flow atau per-message.
+
+## Default Limits
+
+| Operation | Limit | Scope |
+|---|---|---|
+| Write | 1.000 points/sec | Per config node |
+| Query | 100 req/sec | Per config node |
+| New Connection | 20/min | Per process |
+
+## Queue Policy
+
+```
+Request masuk
+    │
+    ▼
+Rate limit check
+    │
+  ┌─┴──────────────────────────────┐
+  │ Queue (max: 10.000 entries)    │
+  │ TTL per entry: 60 sec          │
+  └──────────────┬─────────────────┘
+                 │
+           queue penuh / TTL expired
+                 │
+            ┌────▼────┐
+            │  Delay  │ ← exponential backoff: 100ms → 200ms → 400ms → max 5s
+            └────┬────┘
+                 │
+           masih over limit
+                 │
+            ┌────▼────┐
+            │  Reject │ ← error code: INF-RL-001, ke output port 2
+            └─────────┘
+```
+
+## Config Rate Limit
+
+```typescript
+rateLimit: {
+  write: { perSecond: 1000 },
+  query: { perSecond: 100 },
+  connection: { perMinute: 20 },
+  queue: {
+    maxSize: 10000,        // jumlah entry
+    entryTtl: 60000,       // ms
+    backoff: {
+      initial: 100,        // ms
+      multiplier: 2,
+      maxDelay: 5000       // ms
+    }
+  }
+}
+```
+
+---
+
+# PART 9 — CACHE STRATEGY
+
+| Cache | TTL | Scope | Eviction |
+|---|---|---|---|
+| Discovery | 300 sec | Per config node | LRU |
+| Metadata (measurement list, tag keys) | 60 sec | Per config node | LRU |
+| Query result | Off default | Per query node | LRU |
+
+Max size per cache: 100 entries (configurable via `cache.maxSize`).
+
+Cache invalidasi manual: `refresh()` di config node → clear semua cache.
+
+---
+
+# PART 10 — ERROR SPECIFICATION
+
+## Error Object
+
+```typescript
+interface InfluxError {
+  code: string           // Format: "INF-{CATEGORY}-{NUMBER}"
+  message: string        // Human-readable, bahasa Inggris
+  retryable: boolean     // true: bisa di-retry otomatis
+  severity: 'INFO' | 'WARN' | 'ERROR' | 'FATAL'
+  details: {
+    originalPayload?: unknown
+    influxResponse?: string
+    httpStatus?: number
+    retriesLeft?: number
+  }
+}
+```
+
+## Error Code Registry
+
+| Code | Category | Retryable | Severity | Deskripsi |
+|---|---|---|---|---|
+| `INF-AUTH-001` | AUTH | ❌ | ERROR | Token/credential invalid |
+| `INF-AUTH-002` | AUTH | ❌ | ERROR | Token expired |
+| `INF-CFG-001` | CONFIG | ❌ | FATAL | Config schema invalid |
+| `INF-CFG-002` | CONFIG | ❌ | ERROR | Required field missing |
+| `INF-VAL-001` | VALIDATION | ❌ | WARN | Payload terlalu besar |
+| `INF-VAL-002` | VALIDATION | ❌ | WARN | Field type tidak valid |
+| `INF-VAL-003` | VALIDATION | ❌ | WARN | Measurement name invalid |
+| `INF-NET-001` | NETWORK | ✅ | ERROR | Connection refused |
+| `INF-NET-002` | NETWORK | ✅ | ERROR | Connection timeout |
+| `INF-NET-003` | NETWORK | ✅ | WARN | Connection pool exhausted |
+| `INF-SRV-001` | SERVER | ✅ | ERROR | Influx 5xx error |
+| `INF-SRV-002` | SERVER | ❌ | ERROR | Influx 4xx error |
+| `INF-RL-001` | RATE_LIMIT | ✅ | WARN | Rate limit exceeded |
+| `INF-UNK-001` | UNKNOWN | ✅ | ERROR | Error tidak terklasifikasi |
+
+---
+
+# PART 11 — TELEMETRY
+
+## Metrics (format: Prometheus-compatible)
+
+```
+influx_write_total{node_id, status}         # counter
+influx_write_duration_ms{node_id, quantile} # histogram (p50, p95, p99)
+influx_query_total{node_id, status}         # counter
+influx_query_duration_ms{node_id, quantile} # histogram
+influx_queue_size{node_id}                  # gauge
+influx_queue_dropped_total{node_id}         # counter
+influx_connection_pool_active{node_id}      # gauge
+influx_retry_total{node_id, error_code}     # counter
+influx_cache_hit_total{node_id, cache_type} # counter
+influx_cache_miss_total{node_id, cache_type}# counter
+```
+
+## Health States
+
+| State | Kondisi |
+|---|---|
+| `healthy` | Koneksi OK, latency normal, queue < 50% |
+| `degraded` | Koneksi OK tapi ada retry atau latency tinggi |
+| `critical` | Retry habis, queue > 80% |
+| `offline` | Tidak bisa reach Influx sama sekali |
+
+---
+
+# PART 12 — BENCHMARK PROTOCOL
+
+## Environment Wajib Dicatat
+
+| Item | Nilai (isi saat benchmark) |
+|---|---|
+| CPU | |
+| RAM | |
+| OS | |
+| Node.js version | |
+| InfluxDB version | |
+| Network (local/remote) | |
+| batch.size setting | |
+| worker.concurrency setting | |
+
+## Dataset
+
+| Dataset | Points | Fields per Point | Tags |
+|---|---|---|---|
+| small | 1.000 | 3 | 2 |
+| medium | 100.000 | 5 | 3 |
+| large | 1.000.000 | 10 | 5 |
+| burst | 10.000 dalam 1 detik | 5 | 2 |
+
+## Scenarios & Acceptance Threshold
+
+| Scenario | Metric | Acceptance Threshold |
+|---|---|---|
+| Single write (no batch) | Latency p99 | < 10ms |
+| Batch write (1000 points) | Throughput | > 5.000 points/sec |
+| Parallel write (8 workers) | Throughput | > 15.000 points/sec |
+| Long query (1M rows) | Duration | < 5 sec |
+| Disconnect + reconnect | Recovery time | < 5 sec |
+| 24-hour continuous write | Memory growth | < 50MB |
+| Burst (10k in 1 sec) | Drop rate | 0% (queue enabled) |
+
+## Output Format
+
+Benchmark result disimpan di `./benchmark/results/`:
+
+- `result.json` — raw metrics
+- `result.csv` — per-scenario summary
+- `report.html` — grafik latency/throughput
+
+---
+
+# PART 13 — TEST STRATEGY
+
+## Tooling
+
+| Layer | Tool | Keterangan |
+|---|---|---|
+| Unit | Jest + `ts-jest` | Test per function/class |
+| Integration | Jest + Testcontainers | Spin up real InfluxDB Docker |
+| E2E | Playwright atau custom Node-RED test harness | Full flow test |
+| Mutation | Stryker | Validasi kualitas test |
+| Snapshot | Jest `toMatchSnapshot()` | Config schema, error format |
+| Load | k6 atau Artillery | Benchmark di CI |
+
+## Coverage Target
+
+| Layer | Metric | Minimum |
+|---|---|---|
+| Unit | Line coverage | 80% |
+| Unit | Branch coverage | 75% |
+| Unit | Function coverage | 85% |
+| Integration | Line coverage | 70% |
+| E2E | Critical paths | 100% |
+
+**CI gate:** Build gagal jika coverage turun di bawah threshold.
+
+## Critical Paths (100% coverage wajib)
+
+- Write node: kirim data sukses
+- Write node: retry logic
+- Write node: queue penuh → reject
+- Config node: koneksi gagal → error terstruktur
+- Config node: reconnect setelah disconnect
+- Query node: hasil valid
+- Query node: query injection — harus ditolak
+- Credential: tidak boleh muncul di log/output
+
+## Mutation Testing
+
+| Metric | Minimum |
+|---|---|
+| Mutation score | 50% |
+
+Jalankan Stryker hanya di modul inti (write, query, retry, queue). Bukan di test helper.
+
+---
+
+# PART 14 — OPERABILITY
+
+## Startup
+
+- Waktu: < 3 detik dari node deploy hingga `ready`
+- Sequence:
+  1. Load + validate config
+  2. Buka koneksi (dengan timeout)
+  3. Health check pertama
+  4. Node status: `connected` atau `error`
+
+## Shutdown
+
+- Graceful: flush queue, tunggu in-flight request, tutup koneksi
+- Max waktu shutdown: 30 detik
+- Jika timeout: force close + log warning
+
+## Recovery
+
+- Auto-reconnect dengan exponential backoff
+- Queue restore dari memory (tidak persisten — restart = queue baru)
+- Setelah reconnect: kirim ulang semua pending queue
+
+## Logging
+
+Format: JSON structured log
+
+```json
+{
+  "timestamp": "2026-06-18T00:00:00.000Z",
+  "level": "info",
+  "nodeId": "abc123",
+  "version": "1.2.0",
+  "event": "write.success",
+  "duration": 12,
+  "written": 1000
+}
+```
+
+- Rotation: harian atau 50MB, whichever comes first
+- Compression: gzip setelah rotate
+- Credential tidak boleh masuk log field manapun
+
+---
+
+# PART 15 — OBSERVABILITY CONTRACT
+
+## Log Fields Wajib
+
+| Field | Type | Keterangan |
+|---|---|---|
+| `timestamp` | ISO8601 | Waktu event |
+| `level` | string | `info/warn/error/fatal` |
+| `nodeId` | string | ID node di Node-RED |
+| `version` | string | Versi package |
+| `event` | string | `write.success`, `query.error`, dst |
+| `duration` | number (ms) | Optional — jika ada operasi |
+| `traceId` | string | Optional — untuk distributed tracing |
+
+## Distributed Tracing
+
+```typescript
+interface TraceContext {
+  traceId: string    // UUID
+  spanId: string     // UUID
+  parentId?: string  // SpanId dari parent
+  sampled: boolean
+}
+```
+
+Sampling rate default: 10% (configurable `0–100%`).
+
+Compatible: OpenTelemetry format. Export: OTLP (opsional, jika configured).
+
+---
+
+# PART 16 — DEVELOPMENT STANDARD
+
+## Language
+
+- TypeScript strict mode (`"strict": true`)
+- Target: `ES2020`
+- Module: `commonjs` (Node-RED compatibility)
+
+## Tooling
+
+| Tool | Config |
+|---|---|
+| Prettier | `.prettierrc` di root |
+| ESLint | `eslint.config.js`, extends `@typescript-eslint/recommended` |
+| Commit | Conventional Commits: `feat:`, `fix:`, `breaking:`, `docs:` |
+| Changelog | Auto-generated dari commit dengan `conventional-changelog` |
+
+## PR Requirements
+
+- Title: conventional commit format
+- Description: `What` + `Why` + `Test evidence`
+- Minimum 1 reviewer approval
+- CI harus hijau (lint + test + coverage)
+- Tidak boleh merge jika coverage drop
+
+---
+
+# PART 17 — PACKAGE GOVERNANCE
+
+## Branch Strategy
+
+| Branch | Purpose | Protection |
+|---|---|---|
+| `main` | Production releases | Locked — PR only |
+| `develop` | Integration branch | PR only |
+| `feature/*` | Feature development | Developer |
+| `hotfix/*` | Urgent bugfix | PR only |
+| `release/*` | Release prep | PR only |
+
+## Release Process
+
+1. Bump version (`npm version patch/minor/major`)
+2. Update `CHANGELOG.md`
+3. Tag + sign (`git tag -s`)
+4. Publish ke npm (`npm publish --access public`)
+5. GitHub Release dengan notes
+
+## Review
+
+- Minimum 1 reviewer
+- Maintainer approval wajib untuk major release
+
+---
+
+# PART 18 — OPEN SOURCE POLICY
+
+## License
+
+MIT — lihat `LICENSE` file.
+
+## Contribution
+
+- Panduan: `CONTRIBUTING.md`
+- Code of Conduct: `CODE_OF_CONDUCT.md`
+- Security disclosure: `SECURITY.md` (private disclosure dulu)
+
+## Issue Template
+
+| Template | Isi Wajib |
+|---|---|
+| Bug | Steps to reproduce, expected, actual, environment |
+| Feature request | Problem statement, proposed solution, alternatives |
+| Question | Context, apa yang sudah dicoba |
+
+---
+
+# PART 19 — DOCUMENTATION STANDARD
+
+## Required Docs
+
+| Dokumen | Keterangan |
+|---|---|
+| `README.md` | Quick start, badge, link ke docs |
+| `INSTALL.md` | Requirement, cara install, troubleshoot umum |
+| `UPGRADE.md` | Guide upgrade antar versi |
+| `MIGRATION.md` | Breaking change + langkah migrasi |
+| `SECURITY.md` | Cara report vulnerability, security policy |
+| `CHANGELOG.md` | Auto-generated, conventional changelog format |
+| `ARCHITECTURE.md` | Diagram + keputusan desain utama |
+| `CONTRIBUTING.md` | Cara kontribusi, setup dev env |
+
+## Code Examples
+
+Tersedia di `examples/`:
+
+| Folder | Konten |
+|---|---|
+| `v1/` | Contoh pakai InfluxDB v1 |
+| `v2/` | Contoh pakai InfluxDB v2 + Flux |
+| `batch/` | Contoh batch write + flush |
+| `error-handling/` | Contoh handling error di port 2 |
+| `docker/` | Docker Compose: Node-RED + Influx |
+| `k8s/` | Kubernetes manifest contoh |
+
+---
+
+# PART 20 — FUTURE EXTENSIONS (Roadmap)
+
+## v1.x — Stable Core
+
+> Prioritas: ship yang ada dengan kualitas tinggi.
+
+- [x] Write Node
+- [x] Query Node
+- [x] Health Node
+- [x] Config Node
+- [ ] Batch write dengan auto-flush
+- [ ] Retry + backoff
+- [ ] Structured error output port 2
+
+## v2.0 — Extended Capability
+
+> Target: 3 bulan setelah v1.0 stable.
+
+- [ ] **Plugin System** — custom pre/post processor
+- [ ] **Custom Driver** — interface untuk non-Influx backend (PoC only)
+- [ ] **Streaming Query** — hasil query besar via stream, bukan buffer penuh
+
+**Depends on:** v1.0 API harus stable sebelum v2.0 mulai.
+
+## v3.0 — Enterprise Scale
+
+> Target: berdasarkan demand dari community.
+
+- [ ] **Multi-Tenant** — isolasi per-tenant di satu config node
+- [ ] **HA / Cluster** — koneksi ke multiple Influx instance
+- [ ] **Edge Mode** — operasi offline, sync saat online
+- [ ] **Offline Buffer** — persisten queue ke disk (bukan hanya memory)
+
+**Gate:** fitur ini hanya dikerjakan jika ada demand nyata + maintainer resources.
+
+## Won't Do (Explicitly Out of Scope)
+
+- Built-in visualization / dashboard
+- InfluxDB server management
+- Support database selain InfluxDB
+- Mobile/browser runtime
+
+---
+
+# PART 21 — NON-NEGOTIABLE RULES
+
+Rules berikut tidak boleh dikompromikan dalam kondisi apapun:
+
+1. **Tidak ada auto-switch** — versi Influx harus eksplisit di config, tidak boleh auto-detect lalu switch silently.
+2. **Tidak ada silent data conversion** — jika tipe data tidak sesuai, reject dengan error, jangan convert diam-diam.
+3. **Tidak ada plaintext credential** — token, password, key tidak boleh ada di log, debug output, atau serialized state.
+4. **Tidak ada write tanpa validation** — setiap msg.payload harus divalidasi sebelum dikirim ke Influx.
+5. **Tidak ada breaking minor release** — semua breaking change hanya boleh di major version.
+6. **Tidak ada hidden retry** — retry hanya boleh terjadi jika `retryable: true` dan user bisa lihat jumlah retry di output.
+7. **Semua error harus terstruktur** — tidak ada throw raw Error ke output Node-RED. Semua error wajib format `InfluxError`.
+8. **Tidak ada default yang tidak aman** — default config harus aman (maskSecret: true, validation: strict, dll).
+
+---
+
+END OF DOCUMENT
+Version: 1.2 | Node-RED Influx Universal Connector

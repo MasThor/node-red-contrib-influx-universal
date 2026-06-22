@@ -1,0 +1,35 @@
+{
+  "name": "node-red-contrib-influx-universal",
+  "version": "2.0.0",
+  "description": "Universal InfluxDB connector for Node-RED (v1, v2, v3)",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "jest"
+  },
+  "keywords": [
+    "node-red",
+    "influxdb",
+    "influxql",
+    "flux",
+    "arrow"
+  ],
+  "author": "",
+  "license": "MIT",
+  "node-red": {
+    "nodes": {
+      "influx-config": "src/nodes/config/influx-config.js",
+      "influx-write": "src/nodes/write/influx-write.js",
+      "influx-query": "src/nodes/query/influx-query.js",
+      "influx-health": "src/nodes/health/influx-health.js",
+      "influx-discovery": "src/nodes/discovery/influx-discovery.js"
+    }
+  },
+  "dependencies": {
+    "@influxdata/influxdb-client": "^1.33.2",
+    "@influxdata/influxdb3-client": "^2.2.0",
+    "apache-arrow": "^16.0.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}

@@ -1,0 +1,78 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-health', {
+        category: 'storage',
+        color: '#a6bbcf',
+        defaults: {
+            name:   { value: "" },
+            server: { value: "", type: "influx-config", required: true }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "db.png",
+        label: function() {
+            var cfg = RED.nodes.node(this.server);
+            var v = cfg ? " [v" + cfg.version + "]" : "";
+            return this.name || ("influx health" + v);
+        },
+        oneditprepare: function() {
+            var self = this;
+            function applyVersion(serverId) {
+                var cfg = RED.nodes.node(serverId);
+                var version = cfg ? String(cfg.version) : "";
+                var color = "#999", label = "Pilih Connection";
+                if (version === "1") { color = "#f0a500"; label = "v1 · InfluxQL — GET /ping"; }
+                else if (version === "2") { color = "#4caf50"; label = "v2 · Flux — GET /health"; }
+                else if (version === "3") { color = "#2196f3"; label = "v3 · SQL — GET /ping"; }
+                $(".badge-ver").text(label).css("background", color);
+            }
+            $("#node-input-server").on("change", function() { applyVersion($(this).val()); });
+            applyVersion(self.server);
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-health">
+    <div class="form-row">
+        <label for="node-input-server"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-server">
+    </div>
+    <div class="form-row" style="margin-top:-6px">
+        <label></label>
+        <span class="badge-ver" style="font-size:0.78em;font-weight:bold;color:#fff;padding:2px 10px;border-radius:10px;background:#999">Pilih Connection</span>
+    </div>
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="(opsional)">
+    </div>
+    <div style="padding:10px 0 0 110px; font-size:0.85em; color:#555">
+        Trigger dengan inject kosong untuk memeriksa status koneksi ke InfluxDB.
+    </div>
+</script>
+
+<script type="text/html" data-help-name="influx-health">
+    <p><b>Influx Health</b> — memeriksa status kesehatan koneksi ke InfluxDB.</p>
+
+    <h3>Cara Pakai</h3>
+    <p>Sambungkan Inject Node (tanpa payload khusus) ke node ini. Node akan langsung memeriksa koneksi ke server.</p>
+
+    <h3>Output — <code>msg.payload</code></h3>
+    <dl class="message-properties">
+        <dt>healthy <span class="property-type">boolean</span></dt>
+        <dd><code>true</code> jika server dapat dihubungi.</dd>
+        <dt>status <span class="property-type">string</span></dt>
+        <dd><code>"healthy"</code> / <code>"unhealthy"</code> / <code>"error"</code></dd>
+        <dt>version <span class="property-type">string</span></dt>
+        <dd>Versi server InfluxDB yang terdeteksi.</dd>
+    </dl>
+
+    <h3>Endpoint yang Dipanggil Per Versi</h3>
+    <table style="width:100%;font-size:0.85em;border-collapse:collapse">
+        <tr style="background:#f0f0f0">
+            <th style="padding:4px;text-align:left">Versi</th>
+            <th>Endpoint</th>
+        </tr>
+        <tr><td style="padding:4px">v1</td><td>GET /ping</td></tr>
+        <tr><td style="padding:4px">v2</td><td>GET /health</td></tr>
+        <tr><td style="padding:4px">v3</td><td>GET /ping</td></tr>
+    </table>
+</script>

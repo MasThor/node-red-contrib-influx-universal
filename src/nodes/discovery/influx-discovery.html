@@ -1,0 +1,131 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-discovery', {
+        category: 'storage',
+        color: '#a6bbcf',
+        defaults: {
+            name:         { value: "" },
+            server:       { value: "", type: "influx-config", required: true },
+            discoverType: { value: "buckets" },
+            measurement:  { value: "" }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "db.png",
+        label: function() {
+            var cfg = RED.nodes.node(this.server);
+            var v = cfg ? " [v" + cfg.version + "]" : "";
+            return this.name || ("influx discovery" + v);
+        },
+        oneditprepare: function() {
+            var self = this;
+
+            function applyVersion(serverId) {
+                var cfg     = RED.nodes.node(serverId);
+                var version = cfg ? String(cfg.version) : "";
+
+                $(".dsc-v1, .dsc-v2, .dsc-v3, .dsc-all").hide();
+
+                if (version === "1") {
+                    $(".dsc-all").show();
+                    $(".dsc-v1").show();
+                    $(".badge-ver").text("v1 · InfluxQL").css("background","#f0a500");
+                    // Update pilihan discoverType
+                    $("#node-input-discoverType").html(
+                        '<option value="databases">Databases (SHOW DATABASES)</option>' +
+                        '<option value="measurements">Measurements (SHOW MEASUREMENTS)</option>' +
+                        '<option value="tagKeys">Tag Keys (SHOW TAG KEYS)</option>' +
+                        '<option value="fieldKeys">Field Keys (SHOW FIELD KEYS)</option>'
+                    );
+                } else if (version === "2") {
+                    $(".dsc-all").show();
+                    $(".dsc-v2").show();
+                    $(".badge-ver").text("v2 · Flux").css("background","#4caf50");
+                    $("#node-input-discoverType").html(
+                        '<option value="buckets">Buckets</option>' +
+                        '<option value="measurements">Measurements</option>' +
+                        '<option value="tagKeys">Tag Keys</option>' +
+                        '<option value="fieldKeys">Field Keys</option>'
+                    );
+                } else if (version === "3") {
+                    $(".dsc-all").show();
+                    $(".dsc-v3").show();
+                    $(".badge-ver").text("v3 · SQL").css("background","#2196f3");
+                    $("#node-input-discoverType").html(
+                        '<option value="databases">Databases (SHOW DATABASES)</option>' +
+                        '<option value="tables">Tables (SHOW TABLES)</option>'
+                    );
+                } else {
+                    $(".badge-ver").text("Pilih Connection").css("background","#999");
+                }
+
+                // Restore nilai tersimpan
+                if (self.discoverType) {
+                    $("#node-input-discoverType").val(self.discoverType);
+                }
+            }
+
+            // Tampilkan/sembunyikan field measurement sesuai discoverType
+            $("#node-input-discoverType").on("change", function() {
+                var val = $(this).val();
+                if (val === "tagKeys" || val === "fieldKeys" || val === "measurements") {
+                    $(".dsc-measurement").show();
+                } else {
+                    $(".dsc-measurement").hide();
+                }
+            });
+
+            $("#node-input-server").on("change", function() { applyVersion($(this).val()); });
+            applyVersion(self.server);
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-discovery">
+    <div class="form-row">
+        <label for="node-input-server"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-server">
+    </div>
+
+    <!-- Badge versi -->
+    <div class="form-row" style="margin-top:-6px">
+        <label></label>
+        <span class="badge-ver" style="font-size:0.78em;font-weight:bold;color:#fff;padding:2px 10px;border-radius:10px;background:#999">Pilih Connection</span>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="(opsional)">
+    </div>
+
+    <!-- Discover Type — semua versi tapi opsinya berbeda -->
+    <div class="form-row dsc-all" style="display:none">
+        <label for="node-input-discoverType"><i class="fa fa-search"></i> Discover</label>
+        <select id="node-input-discoverType" style="width:70%">
+            <option value="buckets">Buckets / Databases</option>
+        </select>
+    </div>
+
+    <!-- Measurement (untuk tagKeys/fieldKeys) -->
+    <div class="form-row dsc-measurement dsc-all" style="display:none">
+        <label for="node-input-measurement"><i class="fa fa-table"></i> Measurement</label>
+        <input type="text" id="node-input-measurement" placeholder="Nama measurement (wajib untuk tag/field keys)">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="influx-discovery">
+    <p><b>Influx Discovery</b> — mengambil metadata dari server InfluxDB secara otomatis (bucket, measurement, tag keys, field keys).</p>
+
+    <h3>Output — <code>msg.payload</code></h3>
+    <p>Array of strings berisi nama-nama yang ditemukan.</p>
+
+    <h3>Pilihan Discover Per Versi</h3>
+    <table style="width:100%;font-size:0.85em;border-collapse:collapse">
+        <tr style="background:#f0f0f0">
+            <th style="padding:4px;text-align:left">Versi</th>
+            <th>Pilihan</th>
+        </tr>
+        <tr><td style="padding:4px">v1</td><td>Databases, Measurements, Tag Keys, Field Keys</td></tr>
+        <tr><td style="padding:4px">v2</td><td>Buckets, Measurements, Tag Keys, Field Keys</td></tr>
+        <tr><td style="padding:4px">v3</td><td>Databases, Tables (SHOW TABLES)</td></tr>
+    </table>
+</script>

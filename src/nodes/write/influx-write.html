@@ -1,0 +1,161 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-write', {
+        category: 'storage',
+        color: '#a6bbcf',
+        defaults: {
+            name:            { value: "" },
+            server:          { value: "", type: "influx-config", required: true },
+            measurement:     { value: "" },
+            database:        { value: "" },
+            retentionPolicy: { value: "" },
+            precision:       { value: "ms" },
+            partialWrites:   { value: false },
+            noSync:          { value: false }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["success", "error"],
+        icon: "db.png",
+        label: function() {
+            var cfg = RED.nodes.node(this.server);
+            var v = cfg ? " [v" + cfg.version + "]" : "";
+            return this.name || ("influx write" + v);
+        },
+        oneditprepare: function() {
+            var self = this;
+
+            function applyVersion(serverId) {
+                var cfg     = RED.nodes.node(serverId);
+                var version = cfg ? String(cfg.version) : "";
+
+                // Sembunyikan semua grup dulu
+                $(".wr-v1, .wr-v2, .wr-v3, .wr-v23").hide();
+
+                if (version === "1") {
+                    $(".wr-v1").show();
+                    $(".badge-ver").text("v1 · InfluxQL").css("background","#f0a500");
+                } else if (version === "2") {
+                    $(".wr-v23").show();
+                    $(".wr-v2").show();
+                    $(".badge-ver").text("v2 · Flux").css("background","#4caf50");
+                } else if (version === "3") {
+                    $(".wr-v23").show();
+                    $(".wr-v3").show();
+                    $(".badge-ver").text("v3 · SQL").css("background","#2196f3");
+                } else {
+                    $(".badge-ver").text("Pilih Connection").css("background","#999");
+                }
+            }
+
+            $("#node-input-server").on("change", function() {
+                applyVersion($(this).val());
+            });
+            applyVersion(self.server);
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-write">
+    <div class="form-row">
+        <label for="node-input-server"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-server">
+    </div>
+
+    <!-- Badge versi (diisi JS) -->
+    <div class="form-row" style="margin-top:-6px">
+        <label></label>
+        <span class="badge-ver" style="font-size:0.78em;font-weight:bold;color:#fff;padding:2px 10px;border-radius:10px;background:#999">Pilih Connection</span>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="(opsional)">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-measurement"><i class="fa fa-table"></i> Measurement</label>
+        <input type="text" id="node-input-measurement" placeholder="Nama measurement / tabel">
+    </div>
+
+    <!-- v1: Database + Retention Policy -->
+    <div class="form-row wr-v1" style="display:none">
+        <label for="node-input-database"><i class="fa fa-database"></i> Database</label>
+        <input type="text" id="node-input-database" placeholder="Nama database InfluxDB v1">
+    </div>
+    <div class="form-row wr-v1" style="display:none">
+        <label for="node-input-retentionPolicy"><i class="fa fa-clock-o"></i> Retention Policy</label>
+        <input type="text" id="node-input-retentionPolicy" placeholder="autogen (default)">
+    </div>
+
+    <!-- v2: Bucket -->
+    <div class="form-row wr-v23" style="display:none">
+        <label for="node-input-database"><i class="fa fa-inbox"></i> Bucket / Database</label>
+        <input type="text" id="node-input-database" placeholder="Override bucket/database (opsional)">
+    </div>
+
+    <!-- v2: Precision -->
+    <div class="form-row wr-v23" style="display:none">
+        <label for="node-input-precision"><i class="fa fa-clock-o"></i> Precision</label>
+        <select id="node-input-precision" style="width:70%">
+            <option value="ns">ns — nanoseconds</option>
+            <option value="us">us — microseconds</option>
+            <option value="ms">ms — milliseconds</option>
+            <option value="s">s — seconds</option>
+        </select>
+    </div>
+
+    <!-- v3: Partial Writes -->
+    <div class="form-row wr-v3" style="display:none">
+        <label for="node-input-partialWrites"><i class="fa fa-list-alt"></i> Partial writes</label>
+        <input type="checkbox" id="node-input-partialWrites" style="width:auto;margin-top:6px">
+        <span style="font-size:0.85em;color:#555;margin-left:6px">Allow partial writes (InfluxDB 3 Core/Enterprise only)</span>
+    </div>
+
+    <!-- v3: No Sync -->
+    <div class="form-row wr-v3" style="display:none">
+        <label for="node-input-noSync"><i class="fa fa-bolt"></i> No sync</label>
+        <input type="checkbox" id="node-input-noSync" style="width:auto;margin-top:6px">
+        <span style="font-size:0.85em;color:#555;margin-left:6px">Don't wait for WAL persistence (InfluxDB 3 Core/Enterprise only)</span>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="influx-write">
+    <p><b>Influx Write</b> — menulis data (points) ke InfluxDB v1/v2/v3. Field yang tampil menyesuaikan versi Connection yang dipilih.</p>
+
+    <h3>Input — <code>msg.payload</code></h3>
+    <dl class="message-properties">
+        <dt>measurement <span class="property-type">string</span></dt>
+        <dd>Wajib jika field Measurement di node kosong.</dd>
+        <dt>fields <span class="property-type">object</span></dt>
+        <dd>Wajib. Data angka/boolean/string yang disimpan.</dd>
+        <dt class="optional">tags <span class="property-type">object</span></dt>
+        <dd>Label untuk filtering.</dd>
+        <dt class="optional">timestamp <span class="property-type">number</span></dt>
+        <dd>Waktu dalam nanoseconds. Default: server time.</dd>
+    </dl>
+
+    <h3>Contoh</h3>
+    <pre>
+msg.payload = {
+    measurement: "sensor",
+    tags:   { loc: "panel_A" },
+    fields: { temp: 24.5, hum: 60 }
+};</pre>
+
+    <h3>Perbedaan v1 / v2 / v3</h3>
+    <table style="width:100%;font-size:0.85em;border-collapse:collapse">
+        <tr style="background:#f0f0f0">
+            <th style="padding:4px;text-align:left">Aspek</th>
+            <th>v1</th><th>v2</th><th>v3</th>
+        </tr>
+        <tr><td style="padding:4px">Target</td><td>Database</td><td>Org + Bucket</td><td>Database</td></tr>
+        <tr><td style="padding:4px">Auth</td><td>Basic Auth</td><td>Token</td><td>Token</td></tr>
+        <tr><td style="padding:4px">Options</td><td>Retention Policy</td><td>Precision</td><td>Partial Writes, No Sync</td></tr>
+    </table>
+
+    <h3>Output</h3>
+    <ul>
+        <li><b>Output 1</b>: <code>msg.result = { success: true, written: N }</code></li>
+        <li><b>Output 2</b>: <code>msg.error = { message: "..." }</code></li>
+    </ul>
+</script>

@@ -1,0 +1,172 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-query', {
+        category: 'storage',
+        color: '#a6bbcf',
+        defaults: {
+            name:     { value: "" },
+            server:   { value: "", type: "influx-config", required: true },
+            query:    { value: "" },
+            database: { value: "" },
+            limit:    { value: "" },
+            language: { value: "" }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ["result", "error"],
+        icon: "db.png",
+        label: function() {
+            var cfg = RED.nodes.node(this.server);
+            var v = cfg ? " [v" + cfg.version + "]" : "";
+            var lang = this.language === "custom" ? " (API)" : "";
+            return this.name || ("influx query" + v + lang);
+        },
+        oneditprepare: function() {
+            var self = this;
+
+            function applyVersion(serverId) {
+                var cfg     = RED.nodes.node(serverId);
+                var version = cfg ? String(cfg.version) : "";
+                var lang    = $("#node-input-language").val() || "";
+
+                $(".qr-v1, .qr-v2, .qr-v3, .qr-v13, .qr-all, .qr-custom-api-hint").hide();
+
+                if (version === "1") {
+                    $(".badge-ver").text("v1 · InfluxQL").css("background","#f0a500");
+                } else if (version === "2") {
+                    $(".badge-ver").text("v2 · Flux").css("background","#4caf50");
+                } else if (version === "3") {
+                    $(".badge-ver").text("v3 · SQL").css("background","#2196f3");
+                } else {
+                    $(".badge-ver").text("Pilih Connection").css("background","#999");
+                }
+
+                var actualLang = lang;
+                if (!actualLang) {
+                    if (version === "1") actualLang = "influxql";
+                    else if (version === "2") actualLang = "flux";
+                    else if (version === "3") actualLang = "sql";
+                }
+
+                if (actualLang === "influxql") {
+                    $(".qr-v1").show();
+                    $(".qr-all").show();
+                    $(".qr-db-label").text("Database (override)");
+                    $("#node-input-query").attr("placeholder",
+                        'SELECT mean("temperature") FROM "sensor"\nWHERE time > now() - 1h\nGROUP BY time(10m), "location"');
+                } else if (actualLang === "flux") {
+                    $(".qr-v2").show();
+                    $(".qr-all").show();
+                    $(".qr-db-label").text("Bucket (override)");
+                    $("#node-input-query").attr("placeholder",
+                        'from(bucket: "my-bucket")\n  |> range(start: -1h)\n  |> filter(fn: (r) => r._measurement == "sensor")');
+                } else if (actualLang === "sql") {
+                    $(".qr-v3").show();
+                    $(".qr-v13").show();
+                    $(".qr-all").show();
+                    $(".qr-db-label").text("Database (override)");
+                    $("#node-input-query").attr("placeholder",
+                        "SELECT time, location, temperature\nFROM sensor\nWHERE time > now() - INTERVAL '1 hour'\nORDER BY time DESC");
+                } else if (actualLang === "custom") {
+                    $(".qr-all").show();
+                    $(".qr-custom-api-hint").show();
+                    $(".qr-db-label").text("Database (override)");
+                    $("#node-input-query").attr("placeholder",
+                        '{configurl}/api/v3/query\n\n(Dapat di-override menggunakan msg.method, msg.headers, msg.payload)');
+                }
+            }
+
+            $("#node-input-server, #node-input-language").on("change", function() {
+                applyVersion($("#node-input-server").val());
+            });
+            applyVersion(self.server);
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-query">
+    <div class="form-row">
+        <label for="node-input-server"><i class="fa fa-plug"></i> Connection</label>
+        <input type="text" id="node-input-server">
+    </div>
+
+    <!-- Badge versi -->
+    <div class="form-row" style="margin-top:-6px">
+        <label></label>
+        <span class="badge-ver" style="font-size:0.78em;font-weight:bold;color:#fff;padding:2px 10px;border-radius:10px;background:#999">Pilih Connection</span>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-language"><i class="fa fa-code"></i> Query Type</label>
+        <select id="node-input-language" style="width:70%">
+            <option value="">Auto (based on Connection version)</option>
+            <option value="influxql">v1 — InfluxQL</option>
+            <option value="flux">v2 — Flux</option>
+            <option value="sql">v3 — SQL</option>
+            <option value="custom">Custom API Endpoint</option>
+        </select>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="(opsional)">
+    </div>
+
+    <!-- Database / Bucket override — semua versi -->
+    <div class="form-row qr-all" style="display:none">
+        <label for="node-input-database" class="qr-db-label"><i class="fa fa-database"></i> Database</label>
+        <input type="text" id="node-input-database" placeholder="(opsional, override dari config)">
+    </div>
+
+    <!-- v3 only: Limit rows -->
+    <div class="form-row qr-v3 qr-v13" style="display:none">
+        <label for="node-input-limit"><i class="fa fa-sort-numeric-asc"></i> Row Limit</label>
+        <input type="text" id="node-input-limit" placeholder="Maks baris dikembalikan (opsional)">
+    </div>
+
+    <!-- Hint Custom API -->
+    <div class="form-row qr-custom-api-hint" style="display:none; margin-bottom:10px; padding:6px 10px; background:#e0f2f1; border-left:3px solid #009688; font-size:0.85em; border-radius:2px; width:70%; margin-left:110px;">
+        Masukkan path endpoint API. URL <code>{configurl}</code> akan otomatis digantikan dengan URL dari Connection, dan header otentikasi/TLS akan disisipkan secara otomatis.
+    </div>
+
+    <!-- Query textarea — semua versi -->
+    <div class="form-row qr-all" style="display:none">
+        <label for="node-input-query" style="vertical-align:top;margin-top:4px"><i class="fa fa-code"></i> Query / Path</label>
+        <textarea id="node-input-query"
+            style="width:70%;height:110px;font-family:monospace;font-size:0.82em;border-radius:4px"
+            placeholder="Pilih Connection dulu untuk panduan query"></textarea>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="influx-query">
+    <p><b>Influx Query</b> — mengambil data dari InfluxDB. Format query otomatis menyesuaikan versi Connection yang dipilih.</p>
+
+    <h3>Input</h3>
+    <dl class="message-properties">
+        <dt class="optional">msg.query <span class="property-type">string</span></dt>
+        <dd>Override query dari node. Menimpa field Query.</dd>
+        <dt class="optional">msg.queryOptions <span class="property-type">object</span></dt>
+        <dd>Override database/bucket: <code>{ database: "other" }</code></dd>
+    </dl>
+
+    <h3>Output 1 — <code>msg.payload</code></h3>
+    <p>Array of objects hasil query. Setiap baris = 1 object.</p>
+
+    <h3>Format Query Per Versi</h3>
+
+    <h4>v1 — InfluxQL</h4>
+    <pre>SELECT mean("temperature") FROM "sensor"
+WHERE time > now() - 1h
+GROUP BY time(10m), "location"</pre>
+
+    <h4>v2 — Flux</h4>
+    <pre>from(bucket: "my-bucket")
+  |> range(start: -1h)
+  |> filter(fn: (r) => r._measurement == "sensor")
+  |> mean()</pre>
+
+    <h4>v3 — SQL</h4>
+    <pre>SELECT time, location, temperature
+FROM sensor
+WHERE time > now() - INTERVAL '1 hour'
+ORDER BY time DESC</pre>
+</script>

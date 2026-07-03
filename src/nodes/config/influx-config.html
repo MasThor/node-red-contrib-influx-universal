@@ -1,0 +1,184 @@
+<script type="text/javascript">
+    RED.nodes.registerType('influx-config', {
+        category: 'config',
+        defaults: {
+            name:    { value: "" },
+            version: { value: "2", required: true },
+            url:     { value: "http://localhost:8086", required: true },
+            org:     { value: "" },
+            bucket:  { value: "" },
+            tlsEnabled:            { value: false },
+            tlsRejectUnauthorized: { value: true },
+            tlsCa:                 { value: "" },
+            tlsCert:               { value: "" },
+            tlsKey:                { value: "" }
+        },
+        credentials: {
+            token:    { type: "password" },
+            username: { type: "text" },
+            password: { type: "password" }
+        },
+        label: function() {
+            return this.name || ("influx-" + this.version + " | " + (this.url || "no url"));
+        },
+        oneditprepare: function() {
+            function toggleFields(version) {
+                if (version === "1") {
+                    $(".form-row-v1").show();
+                    $(".form-row-v23").hide();
+                    $(".form-row-v2").hide();
+                    $("#v1-hint").show();
+                    $("#v23-hint").hide();
+                } else if (version === "2") {
+                    $(".form-row-v1").hide();
+                    $(".form-row-v23").show();
+                    $(".form-row-v2").show();
+                    $("#v1-hint").hide();
+                    $("#v23-hint").show();
+                } else {
+                    $(".form-row-v1").hide();
+                    $(".form-row-v23").show();
+                    $(".form-row-v2").hide();
+                    $("#v1-hint").hide();
+                    $("#v23-hint").show();
+                }
+            }
+            $("#node-config-input-version").on("change", function() {
+                toggleFields($(this).val());
+            });
+            toggleFields($("#node-config-input-version").val());
+
+            // TLS section toggle
+            $("#node-config-input-tlsEnabled").on("change", function() {
+                if ($(this).is(":checked")) {
+                    $("#tls-settings-section").show();
+                } else {
+                    $("#tls-settings-section").hide();
+                }
+            });
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="influx-config">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-version"><i class="fa fa-code-fork"></i> Version</label>
+        <select id="node-config-input-version" style="width:70%">
+            <option value="1">v1 — InfluxQL (HTTP API)</option>
+            <option value="2">v2 — Flux / HTTP API v2</option>
+            <option value="3">v3 — Flight SQL / Arrow</option>
+        </select>
+    </div>
+
+    <!-- Hint v1 -->
+    <div id="v1-hint" style="display:none; margin-bottom:10px; padding:6px 10px; background:#fff8e1; border-left:3px solid #f0a500; font-size:0.85em; border-radius:2px;">
+        <b>v1 (InfluxQL):</b> Gunakan Username &amp; Password. Field <b>Organization</b> diisi dengan nama <b>Database</b>.
+    </div>
+    <!-- Hint v2/v3 -->
+    <div id="v23-hint" style="display:none; margin-bottom:10px; padding:6px 10px; background:#e8f5e9; border-left:3px solid #4caf50; font-size:0.85em; border-radius:2px;">
+        <b>v2/v3 (Token Auth):</b> Gunakan Token + Organization + Bucket. Tidak ada Username/Password.
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-url"><i class="fa fa-globe"></i> URL</label>
+        <input type="text" id="node-config-input-url" placeholder="http://localhost:8086">
+    </div>
+
+    <!-- Organization: di v1 = nama Database, di v2/v3 = org name -->
+    <div class="form-row">
+        <label for="node-config-input-org"><i class="fa fa-sitemap"></i> Organization</label>
+        <input type="text" id="node-config-input-org" placeholder="v1: nama database | v2/v3: nama org">
+    </div>
+
+    <!-- Bucket hanya untuk v2 (v3 pakai database, bisa diisi sama) -->
+    <div class="form-row form-row-v23">
+        <label for="node-config-input-bucket"><i class="fa fa-inbox"></i> Bucket / DB</label>
+        <input type="text" id="node-config-input-bucket" placeholder="Nama bucket (v2) atau database (v3)">
+    </div>
+
+    <!-- Token: v2 & v3 -->
+    <div class="form-row form-row-v23">
+        <label for="node-config-input-token"><i class="fa fa-lock"></i> Token</label>
+        <input type="password" id="node-config-input-token" placeholder="API Token dari InfluxDB v2/v3">
+    </div>
+
+    <!-- Username & Password: v1 only -->
+    <div class="form-row form-row-v1">
+        <label for="node-config-input-username"><i class="fa fa-user"></i> Username</label>
+        <input type="text" id="node-config-input-username" placeholder="Username InfluxDB v1">
+    </div>
+    <div class="form-row form-row-v1">
+        <label for="node-config-input-password"><i class="fa fa-lock"></i> Password</label>
+        <input type="password" id="node-config-input-password" placeholder="Password InfluxDB v1">
+    </div>
+
+    <hr style="margin: 15px 0; border: 0; border-top: 1px solid #ccc;" />
+
+    <!-- TLS Settings -->
+    <div class="form-row">
+        <label for="node-config-input-tlsEnabled"><i class="fa fa-shield"></i> Enable TLS</label>
+        <input type="checkbox" id="node-config-input-tlsEnabled" style="width:auto;margin-top:6px">
+    </div>
+    
+    <div id="tls-settings-section" style="display:none">
+        <div class="form-row">
+            <label for="node-config-input-tlsRejectUnauthorized" style="width:130px"><i class="fa fa-check-circle"></i> Verify Cert</label>
+            <input type="checkbox" id="node-config-input-tlsRejectUnauthorized" style="width:auto;margin-top:6px" checked>
+            <span style="font-size:0.85em;color:#666;margin-left:6px">Reject self-signed / invalid certificates</span>
+        </div>
+        <div class="form-row">
+            <label for="node-config-input-tlsCa"><i class="fa fa-certificate"></i> CA File Path</label>
+            <input type="text" id="node-config-input-tlsCa" placeholder="/path/to/ca.pem (opsional)">
+        </div>
+        <div class="form-row">
+            <label for="node-config-input-tlsCert"><i class="fa fa-file-text-o"></i> Client Cert</label>
+            <input type="text" id="node-config-input-tlsCert" placeholder="/path/to/client-cert.pem (opsional)">
+        </div>
+        <div class="form-row">
+            <label for="node-config-input-tlsKey"><i class="fa fa-key"></i> Client Key</label>
+            <input type="text" id="node-config-input-tlsKey" placeholder="/path/to/client-key.pem (opsional)">
+        </div>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="influx-config">
+    <p><b>Node Konfigurasi InfluxDB Universal</b> — digunakan sebagai referensi koneksi oleh semua node influx lainnya (Write, Query, Health, Discovery).</p>
+
+    <h3>Pilihan Versi</h3>
+    <ul>
+        <li><b>v1 (InfluxQL)</b>: Untuk InfluxDB 1.x. Otentikasi pakai Username + Password. Field <i>Organization</i> diisi nama database (contoh: <code>mydb</code>).</li>
+        <li><b>v2 (Flux)</b>: Untuk InfluxDB 2.x / InfluxDB Cloud. Otentikasi pakai Token. Wajib isi Organization, Bucket, dan Token.</li>
+        <li><b>v3 (Flight SQL)</b>: Untuk InfluxDB 3.x / IOx. Otentikasi pakai Token. Field Bucket diisi nama database v3.</li>
+    </ul>
+
+    <h3>Pengaturan Lengkap</h3>
+    <dl class="message-properties">
+        <dt>Version</dt><dd>Pilih versi InfluxDB yang dituju.</dd>
+        <dt>URL</dt><dd>Alamat server InfluxDB. Contoh: <code>http://192.168.1.10:8086</code></dd>
+        <dt>Organization</dt><dd>Nama Org (v2/v3) ATAU nama Database (v1).</dd>
+        <dt>Bucket / DB</dt><dd>Nama bucket default untuk write/query. Bisa di-override per-node.</dd>
+        <dt>Token</dt><dd>API Token dari InfluxDB. Hanya untuk v2 dan v3.</dd>
+        <dt>Username / Password</dt><dd>Hanya untuk v1. Kosongkan jika auth dimatikan.</dd>
+    </dl>
+
+    <h3>Contoh Konfigurasi v1</h3>
+    <ul>
+        <li>URL: <code>http://localhost:8086</code></li>
+        <li>Organization: <code>mydb</code> (nama database)</li>
+        <li>Username: <code>admin</code></li>
+        <li>Password: <code>secret</code></li>
+    </ul>
+
+    <h3>Contoh Konfigurasi v2</h3>
+    <ul>
+        <li>URL: <code>http://localhost:8086</code></li>
+        <li>Organization: <code>my-org</code></li>
+        <li>Bucket: <code>my-bucket</code></li>
+        <li>Token: <code>abc123xyz...</code></li>
+    </ul>
+</script>
